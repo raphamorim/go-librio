@@ -143,6 +143,14 @@ func (t *Terminal) Screen() (*Screen, error) {
 	return t.updateScreen()
 }
 
+// ScreenText returns the text of the current view, the same as the String
+// method of [Terminal.Screen]'s result, but faster when that is all you need.
+// It does not affect which rows the next Screen reports as dirty.
+func (t *Terminal) ScreenText() (string, error) {
+	text, _, err := t.read(opScreenText)
+	return text, err
+}
+
 func (t *Terminal) updateScreen() (*Screen, error) {
 	packed, err := t.call(opFrame)
 	if err != nil {

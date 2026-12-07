@@ -208,6 +208,7 @@ fn dispatch(op: u32, args: &[u64; 8]) -> u64 {
             f32::from_bits(args[1] as u32),
         ),
         27 => crate::rio_image_rgba(args[0] as u32, args[1]),
+        28 => crate::rio_screen_text(),
         _ => panic!("unknown op"),
     }
 }

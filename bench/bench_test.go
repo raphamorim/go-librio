@@ -52,11 +52,11 @@ func newLibrio(tb testing.TB) emulator {
 }
 
 func (t librioTerm) screen() string {
-	s, err := t.Screen()
+	s, err := t.ScreenText()
 	if err != nil {
 		panic(err)
 	}
-	return s.String()
+	return s
 }
 
 func (t librioTerm) close() { t.Close() }

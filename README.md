@@ -70,8 +70,8 @@ for row := range screen.Rows {
 }
 ```
 
-There is also selection, regex search, hyperlinks and URL detection, `Text` and
-`Serialize` for the whole buffer, and kitty, sixel and iTerm2 images.
+There is also selection, regex search, hyperlinks and URL detection, `ScreenText`
+for the visible text, `Text` and `Serialize` for the whole buffer, and kitty, sixel and iTerm2 images.
 
 [`examples/snap`](examples/snap) runs a program in a PTY and prints its screen:
 
@@ -121,26 +121,26 @@ module is interpreted, which works but is much slower.
 
 ### Other emulators
 
-[`bench/`](bench) compares librio-go with other terminal emulators for Go, on the
-same machine and workloads, at 80x24 with about 10,000 lines of scrollback. It first
-checks that they all end up with the same screen.
+[`bench/`](bench) compares librio-go with other terminal emulators for Go. It is a
+module of its own, so they are never dependencies of yours. On the same machine and
+workloads as above, at 80x24 with about 10,000 lines of scrollback, after checking
+that they all end up with the same screen:
 
 | | librio cgo | [go-libghostty] cgo | librio wasm | [libghostty-go] wasm | [cvt] pure Go |
 |---|--:|--:|--:|--:|--:|
-| Parse plain ASCII, MB/s | 1421 | **1605** | 362 | 40 | 52 |
-| Parse colored text, MB/s | 251 | **259** | 104 | 36 | 78 |
-| Parse Unicode and emoji, MB/s | 240 | **513** | 73 | crashes | 34 |
-| Parse cursor movement, MB/s | 202 | **220** | 89 | 44 | 56 |
-| Write a line, get the screen's text, µs | 46 | **4** | 68 | 43 | 26 |
-| Create a terminal, µs | **8** | 9 | 203 | 680 | 156 |
+| Parse plain ASCII, MB/s | 1422 | **1595** | 366 | 40 | 53 |
+| Parse colored text, MB/s | 255 | **270** | 105 | 37 | 79 |
+| Parse Unicode and emoji, MB/s | 245 | **520** | 75 | crashes | 35 |
+| Parse cursor movement, MB/s | 206 | **223** | 90 | 46 | 57 |
+| Write a line, get the screen's text, µs | 6.1 | **4.1** | 16.6 | 42 | 25 |
+| Create a terminal, µs | 7.7 | 7.8 | 207 | 648 | 139 |
 
 Parsing is better higher, the others lower. Medians of 8 runs of
 `make bench-compare`, with cvt v1.0.0, go-libghostty `5bbe1d0` and libghostty-go
 `0684975`.
 
-- librio-go has no call for only the text of the screen. `Screen` copies every
-  changed cell with its style, and the text is made from that, which is why that
-  row is slow.
+- The screen's text is from `ScreenText`. `Screen`, which a renderer needs, also
+  copies the style of every changed cell and takes longer.
 - libghostty-go's module is built for size, and its Ghostty is older than
   go-libghostty's, so the two say little about WebAssembly and cgo in general. It
   crashes on the Unicode workload, but not if scrollback is off.

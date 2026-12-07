@@ -658,6 +658,42 @@ pub extern "C-unwind" fn rio_frame() -> u64 {
     })
 }
 
+/// The text of the view: no trailing blanks or blank rows. It pulls a snapshot
+/// like `rio_frame`, but leaves the rows marked as changed for that.
+#[no_mangle]
+pub extern "C-unwind" fn rio_screen_text() -> u64 {
+    with(|term| {
+        term.state.update();
+        let state = &term.state;
+        let mut out = String::with_capacity(state.lines() * (state.columns() + 1));
+        for line in 0..state.lines() {
+            if line > 0 {
+                out.push('\n');
+            }
+            let start = out.len();
+            for col in 0..state.columns() {
+                let square = state.square(line, col).expect("cell inside the frame");
+                // 0 narrow, 1 wide, then the spacers (librio keeps the enum private).
+                if square.wide() as u8 >= 2 {
+                    continue;
+                }
+                match square.c() {
+                    _ if square.is_bg_only() => out.push(' '),
+                    '\0' => out.push(' '),
+                    c => out.push(c),
+                }
+                if let Some(cluster) = state.cluster_of(square) {
+                    out.extend(cluster);
+                }
+            }
+            let text = out[start..].trim_end_matches(' ').len();
+            out.truncate(start + text);
+        }
+        out.truncate(out.trim_end_matches('\n').len());
+        ret(out.into_bytes())
+    })
+}
+
 fn write_row(state: &RenderState, line: usize, cols: usize, out: &mut Writer) {
     out.word(line as u32);
     let mut extras = Writer::default();
