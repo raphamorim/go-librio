@@ -1,2 +1,4 @@
 /vt/target/
 *.swp
+/shim/native/target/
+/shim/.build/
