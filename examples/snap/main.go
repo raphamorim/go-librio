@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
-	librio "github.com/raphamorim/librio-go"
+	librio "github.com/raphamorim/go-librio"
 )
 
 func main() {
