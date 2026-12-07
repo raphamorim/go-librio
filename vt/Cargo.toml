@@ -1,0 +1,24 @@
+[package]
+name = "librio-go-vt"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "librio compiled to a WASI reactor with a flat ABI, for librio-go"
+
+[lib]
+name = "librio_go"
+crate-type = ["cdylib"]
+
+[dependencies]
+# No `pty`: the Go host owns the transport.
+librio = { git = "https://github.com/raphamorim/rio", rev = "dfe1937abd9303349435f254583a2a32c619265c", default-features = false, features = ["graphics"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]
