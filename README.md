@@ -160,6 +160,36 @@ Parsing is better higher, the others lower. Medians of 8 runs of
   the clipboard's contents.
 - The Glyph Protocol is off.
 
+## The shim package
+
+[`shim/`](shim) is a separate, opt-in binding that pulls instead of pushing:
+the host reads the bytes for the program with `ReadOutput` or `DrainOutput`,
+and events with `Events`, rather than through callbacks. It does not change
+package librio, its engines or the default build. It links its own Rust crate,
+[`shim/native`](shim/native), which wraps librio's Rust API in a private C ABI
+(`rio_go_*`) and pins the same Rio commit as `vt/`. Its library is built from
+source, not committed, so it needs a Rust toolchain and pkg-config:
+
+```sh
+shim/build.sh                        # prints the PKG_CONFIG_PATH to export
+go test -tags librio_shim ./shim/...
+make test-shim                       # Rust checks, tests and examples
+```
+
+- `Write` takes the program's output into the terminal. `ReadOutput` and
+  `DrainOutput` return what goes to the program: input, pastes and replies.
+- `Snapshot` copies the screen into a `Frame` that Go owns.
+- A `Terminal` is safe for concurrent use.
+- It has no image support. A synchronized update (mode 2026) ends after
+  `shim.SyncTimeout`, at the next `Snapshot`, as librio exposes no deadline.
+- One binary cannot link it and the cgo engine, as both are Rust static
+  libraries. Build package librio with `-tags librio_wasm` to use both.
+
+See [`examples/shim-headless`](examples/shim-headless) and
+[`examples/shim-pty`](examples/shim-pty), and
+[`shim/THIRD_PARTY_NOTICES.md`](shim/THIRD_PARTY_NOTICES.md) for the licenses
+of what its library contains.
+
 ## Development
 
 [`vt/`](vt) is the Rust crate that wraps librio in a flat ABI. (Rio's own

@@ -1,0 +1,5 @@
+# The toolchain the pinned Rio commit builds with (its rust-toolchain.toml).
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

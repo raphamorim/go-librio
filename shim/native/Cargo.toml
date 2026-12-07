@@ -1,0 +1,23 @@
+[package]
+name = "rio-go"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "The private C ABI that the Go package go-librio/shim links: a thin layer over librio's Rust API"
+
+[lib]
+name = "rio_go"
+crate-type = ["staticlib"]
+
+# Both crates come from the Rio commit that vt/Cargo.toml pins. Change the
+# revs here and there together, and update shim/THIRD_PARTY_NOTICES.md from
+# the new dependency graph.
+[dependencies]
+librio = { git = "https://github.com/raphamorim/rio", rev = "dfe1937abd9303349435f254583a2a32c619265c", default-features = false }
+rio-vt = { git = "https://github.com/raphamorim/rio", rev = "dfe1937abd9303349435f254583a2a32c619265c", default-features = false }
+
+[profile.release]
+# Unwind, so the shim can catch a Rust panic at the C boundary
+# instead of aborting the Go program.
+panic = "unwind"
