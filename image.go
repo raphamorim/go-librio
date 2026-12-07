@@ -3,8 +3,6 @@ package librio
 import (
 	"image"
 	"math"
-
-	"github.com/tetratelabs/wazero/api"
 )
 
 // ImageProtocol is where an image came from.
@@ -53,7 +51,7 @@ type ImagePlacement struct {
 func (t *Terminal) Images(cellWidth, cellHeight float32) ([]ImagePlacement, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	packed, err := t.call(t.fn.images, api.EncodeF32(cellWidth), api.EncodeF32(cellHeight))
+	packed, err := t.call(opImages, f32(cellWidth), f32(cellHeight))
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +78,7 @@ func (t *Terminal) Images(cellWidth, cellHeight float32) ([]ImagePlacement, erro
 func (t *Terminal) Image(id ImageID) (*image.NRGBA, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	packed, err := t.call(t.fn.imageRGBA, uint64(id.Protocol), id.ID)
+	packed, err := t.call(opImageRGBA, uint64(id.Protocol), id.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -93,3 +91,5 @@ func (t *Terminal) Image(id ImageID) (*image.NRGBA, error) {
 	copy(img.Pix, r.data)
 	return img, nil
 }
+
+func f32(v float32) uint64 { return uint64(math.Float32bits(v)) }

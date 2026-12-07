@@ -4,14 +4,28 @@ A terminal emulator core for Go: [Rio](https://github.com/raphamorim/rio)'s VT
 parser, grid, scrollback, input encoding and image protocols. Bring your own
 renderer, or none.
 
-It is [`librio`](https://github.com/raphamorim/rio/tree/main/librio) compiled to
-WebAssembly, embedded in the package and run by
-[wazero](https://github.com/tetratelabs/wazero):
+It runs [`librio`](https://github.com/raphamorim/rio/tree/main/librio) with one of
+two engines behind the same API. Neither needs a Rust toolchain.
 
-- **No cgo and no Rust toolchain** to use it. It cross-compiles like any Go code.
-- **Isolated.** Each terminal is its own WebAssembly instance, with no access to
-  files or the network. A crash in one is an error from that terminal, not a
-  crash of your program.
+| | cgo | WebAssembly |
+|---|---|---|
+| Runs librio as | a prebuilt static library | a module in [wazero](https://github.com/tetratelabs/wazero) |
+| Used when | cgo is enabled, on macOS arm64 | otherwise |
+| Speed | 2 to 4 times faster parsing, no startup cost | see [Benchmarks](#benchmarks) |
+| Cross-compiles | needs a C toolchain | like any Go code |
+| Isolation | in your process | no access to memory, files or network |
+
+`librio.Engine` says which one a build uses. The build tag `librio_wasm` always
+selects WebAssembly. **Use it if you show output you don't trust**, for example on
+a server: the kitty graphics protocol lets a program name a file for the terminal
+to read, and the cgo engine does read it.
+
+With either engine, a Rust panic is an error from that one terminal, not a crash
+of your program.
+
+Other platforms have no prebuilt library yet. On Linux and Intel Macs you can try
+your own, which is untested: run `make native` in a checkout and build with
+`-tags librio_cgo`.
 
 ```sh
 go get github.com/raphamorim/librio-go
@@ -66,11 +80,36 @@ cd examples/snap
 go run . -keys ':set number\r' vim -n main.go
 ```
 
-## Startup
+Close terminals when you are done with them. The cgo engine's memory is not
+garbage collected.
 
-The first terminal in a process compiles the module, about half a second on an
-M3 Pro. Later ones take well under a millisecond. For short-lived programs,
-cache the compiled module on disk, which brings startup to about 20 ms:
+## Benchmarks
+
+Both engines run the same Rust code and the same Go code around it. Medians of 8
+runs on an Apple M3 Pro with Go 1.25, from `make bench`:
+
+| | WebAssembly | cgo | |
+|---|--:|--:|--:|
+| Parse plain ASCII | 351 MB/s | 1350 MB/s | 3.9x |
+| Parse colored text | 99 MB/s | 237 MB/s | 2.4x |
+| Parse Unicode and emoji | 71 MB/s | 237 MB/s | 3.3x |
+| Parse cursor movement | 88 MB/s | 201 MB/s | 2.3x |
+| Write and snapshot, one row changed | 4.2 µs | 2.6 µs | 1.6x |
+| Write and snapshot, all of 80x24 changed | 58 µs | 32 µs | 1.8x |
+| Write one byte | 150 ns | 165 ns | 0.9x |
+| Encode a key | 246 ns | 257 ns | 1.0x |
+| Create a terminal | 193 µs | 8 µs | 24x |
+| Load the engine, once per process | 536 ms | none | |
+| Load the engine from the disk cache | 20 ms | none | |
+
+Parsing is in 64 KiB writes. For single bytes and keys the cost of the call
+dominates, and calling into wazero is slightly cheaper than cgo.
+
+A program that shows one line takes 0.5 s and 60 MB with WebAssembly, and under
+10 ms and 9 MB with cgo. Its stripped binary is 7.7 MB or 4.6 MB.
+
+To avoid most of the WebAssembly engine's startup in short-lived programs, cache
+the compiled module on disk:
 
 ```go
 runtime, err := librio.NewRuntime(librio.WithCacheDir(dir))
@@ -93,10 +132,11 @@ module is interpreted, which works but is much slower.
 
 [`vt/`](vt) is the Rust crate that wraps librio in a flat ABI. (Rio's own
 `librio-wasm` uses wasm-bindgen, which needs a JavaScript host.) It pins a Rio
-commit in `vt/Cargo.toml`. After changing it, rebuild the committed
-`librio.wasm`; rustup installs the right toolchain:
+commit in `vt/Cargo.toml`. After changing it, rebuild both committed engines;
+rustup installs the right toolchain:
 
 ```sh
-make wasm
-make test
+make wasm native
+make test   # both engines
+make bench
 ```
