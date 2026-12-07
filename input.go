@@ -104,12 +104,7 @@ func (t *Terminal) Key(event KeyEvent) (bool, error) {
 	}
 	var sent uint64
 	err := t.do(func() (err error) {
-		if event.Text != "" {
-			if err := t.put(event.Text); err != nil {
-				return err
-			}
-		}
-		sent, err = t.call(t.fn.key, uint64(event.Action), tag, symbol,
+		sent, err = t.callWith([]byte(event.Text), opKey, uint64(event.Action), tag, symbol,
 			uint64(event.Mods), uint64(event.ConsumedMods), flag(event.Composing),
 			uint64(len(event.Text)))
 		return err
@@ -123,14 +118,14 @@ func (t *Terminal) SendText(text string) error {
 	if text == "" {
 		return nil
 	}
-	_, err := t.actWith(text, t.fn.text)
+	_, err := t.actWith(text, opText)
 	return err
 }
 
 // Paste sends text as a paste, bracketed if the program asked for that.
 // Control characters are replaced, so a paste cannot end its own bracket.
 func (t *Terminal) Paste(text string) error {
-	_, err := t.actWith(text, t.fn.paste)
+	_, err := t.actWith(text, opPaste)
 	return err
 }
 
@@ -138,21 +133,21 @@ func (t *Terminal) Paste(text string) error {
 // is not safe if it tries to end a bracketed paste or, when pastes are not
 // bracketed, if it has a line break, which would run a command in a shell.
 func (t *Terminal) PasteIsSafe(text string) (bool, error) {
-	safe, err := t.actWith(text, t.fn.pasteIsSafe)
+	safe, err := t.actWith(text, opPasteIsSafe)
 	return safe != 0, err
 }
 
 // SetFocus tells the terminal whether it has keyboard focus, for programs that
 // asked to know. A terminal starts out unfocused.
 func (t *Terminal) SetFocus(focused bool) error {
-	_, err := t.act(t.fn.setFocus, flag(focused))
+	_, err := t.act(opSetFocus, flag(focused))
 	return err
 }
 
 // SetAltIsMeta sets whether alt sends an ESC prefix, which is the default,
 // rather than the text the platform produced.
 func (t *Terminal) SetAltIsMeta(enabled bool) error {
-	_, err := t.act(t.fn.setAltIsMeta, flag(enabled))
+	_, err := t.act(opSetAltIsMeta, flag(enabled))
 	return err
 }
 
@@ -183,7 +178,7 @@ func (t *Terminal) mouseButton(row, col int, button MouseButton, pressed bool, m
 	if button > MouseRight {
 		return false, nil
 	}
-	sent, err := t.act(t.fn.mouseButton, cell16(row), cell16(col), uint64(button), flag(pressed), uint64(mods))
+	sent, err := t.act(opMouseButton, cell16(row), cell16(col), uint64(button), flag(pressed), uint64(mods))
 	return sent != 0, err
 }
 
@@ -193,7 +188,7 @@ func (t *Terminal) MouseMove(row, col int, button MouseButton, mods Mods) (bool,
 	if button > MouseNone {
 		return false, nil
 	}
-	sent, err := t.act(t.fn.mouseMotion, cell16(row), cell16(col), uint64(button), uint64(mods))
+	sent, err := t.act(opMouseMotion, cell16(row), cell16(col), uint64(button), uint64(mods))
 	return sent != 0, err
 }
 
@@ -201,7 +196,7 @@ func (t *Terminal) MouseMove(row, col int, button MouseButton, mods Mods) (bool,
 // goes to the program as mouse events or, on the alternate screen, as arrow
 // keys. Otherwise it scrolls the view and returns false.
 func (t *Terminal) ScrollWheel(lines, row, col int, mods Mods) (bool, error) {
-	sent, err := t.act(t.fn.scrollWheel, clamp32(lines), cell16(row), cell16(col), uint64(mods))
+	sent, err := t.act(opScrollWheel, clamp32(lines), cell16(row), cell16(col), uint64(mods))
 	return sent != 0, err
 }
 

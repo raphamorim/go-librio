@@ -1,9 +1,12 @@
 // Package librio is a terminal emulator core for Go: Rio's VT parser, grid,
 // scrollback, input encoding and image protocols, without a renderer.
 //
-// It embeds librio (https://github.com/raphamorim/rio) compiled to
-// WebAssembly and runs it with wazero, so it needs no cgo and no Rust
-// toolchain, and works wherever Go does.
+// It runs librio (https://github.com/raphamorim/rio) in one of two ways, with
+// the same API and no Rust toolchain needed for either. Where cgo is enabled
+// and the module has a prebuilt library for the platform, it links that.
+// Elsewhere it runs librio compiled to WebAssembly, with wazero, and works
+// wherever Go does. The build tag librio_wasm always selects the latter, which
+// also keeps librio away from the file system. [Engine] says which is in use.
 //
 // A [Terminal] is an [io.Writer]: write a program's output to it, and read
 // the result with [Terminal.Screen] or [Terminal.Text]. Input goes the other
@@ -15,32 +18,9 @@
 package librio
 
 import (
-	"context"
-	"crypto/rand"
-	_ "embed"
 	"fmt"
 	"sync"
-
-	"github.com/tetratelabs/wazero"
-	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 )
-
-//go:generate make wasm
-
-//go:embed librio.wasm
-var wasmModule []byte
-
-// Runtime holds the compiled librio module that terminals are instances of.
-// Compiling is the slow part, so a program wants one Runtime at most; the
-// package-level [NewTerminal] shares one. Create your own to control its
-// lifetime or to cache the compiled module on disk.
-//
-// A Runtime is safe for concurrent use.
-type Runtime struct {
-	runtime wazero.Runtime
-	module  wazero.CompiledModule
-	cache   wazero.CompilationCache
-}
 
 // RuntimeOption configures [NewRuntime].
 type RuntimeOption func(*runtimeOptions)
@@ -48,56 +28,11 @@ type RuntimeOption func(*runtimeOptions)
 type runtimeOptions struct{ cacheDir string }
 
 // WithCacheDir keeps the compiled module in dir, which is created if needed,
-// so that later processes start without compiling it again. The directory
+// so that later processes start without compiling it again. It does nothing
+// in the cgo engine. The directory
 // holds native code that will be run: it must not be writable by others.
 func WithCacheDir(dir string) RuntimeOption {
 	return func(o *runtimeOptions) { o.cacheDir = dir }
-}
-
-// NewRuntime compiles librio.
-func NewRuntime(opts ...RuntimeOption) (*Runtime, error) {
-	var o runtimeOptions
-	for _, opt := range opts {
-		opt(&o)
-	}
-
-	ctx := context.Background()
-	config := wazero.NewRuntimeConfig()
-	r := &Runtime{}
-	if o.cacheDir != "" {
-		cache, err := wazero.NewCompilationCacheWithDir(o.cacheDir)
-		if err != nil {
-			return nil, fmt.Errorf("librio: open cache: %w", err)
-		}
-		r.cache = cache
-		config = config.WithCompilationCache(cache)
-	}
-	r.runtime = wazero.NewRuntimeWithConfig(ctx, config)
-
-	if _, err := wasi_snapshot_preview1.Instantiate(ctx, r.runtime); err != nil {
-		r.Close()
-		return nil, fmt.Errorf("librio: instantiate WASI: %w", err)
-	}
-	module, err := r.runtime.CompileModule(ctx, wasmModule)
-	if err != nil {
-		r.Close()
-		return nil, fmt.Errorf("librio: compile: %w", err)
-	}
-	r.module = module
-	return r, nil
-}
-
-// Close releases the runtime and every terminal made from it. No terminal of
-// the runtime may be in use.
-func (r *Runtime) Close() error {
-	ctx := context.Background()
-	err := r.runtime.Close(ctx)
-	if r.cache != nil {
-		if cacheErr := r.cache.Close(ctx); err == nil {
-			err = cacheErr
-		}
-	}
-	return err
 }
 
 // NewTerminal creates a terminal.
@@ -116,24 +51,13 @@ func (r *Runtime) NewTerminal(opts ...Option) (*Terminal, error) {
 		onEvent:  o.onEvent,
 		theme:    o.theme,
 	}
-	// The module gets a clock, entropy and somewhere to print a panic. It has
-	// no file system, network, environment or arguments.
-	config := wazero.NewModuleConfig().
-		WithName("").
-		WithStartFunctions("_initialize").
-		WithSysNanotime().
-		WithSysWalltime().
-		WithRandSource(rand.Reader).
-		WithStderr(&t.stderr)
-	instance, err := r.runtime.InstantiateModule(context.Background(), r.module, config)
+	engine, err := r.newEngine()
 	if err != nil {
-		return nil, fmt.Errorf("librio: instantiate: %w", err)
+		return nil, err
 	}
-	t.instance = instance
-	t.memory = instance.Memory()
-	t.bind()
+	t.engine = engine
 
-	packed, err := t.call(t.fn.new,
+	packed, err := t.call(opNew,
 		uint64(o.cols), uint64(o.rows), uint64(o.pixelWidth), uint64(o.pixelHeight),
 		uint64(o.scrollback), flag(o.programStatus))
 	if err != nil {

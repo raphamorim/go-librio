@@ -144,7 +144,7 @@ func (t *Terminal) Screen() (*Screen, error) {
 }
 
 func (t *Terminal) updateScreen() (*Screen, error) {
-	packed, err := t.call(t.fn.frame)
+	packed, err := t.call(opFrame)
 	if err != nil {
 		return nil, err
 	}
