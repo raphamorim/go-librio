@@ -63,7 +63,7 @@ There is also selection, regex search, hyperlinks and URL detection, `Text` and
 
 ```sh
 cd examples/snap
-go run . -keys ':set number\r' vim main.go
+go run . -keys ':set number\r' vim -n main.go
 ```
 
 ## Startup
