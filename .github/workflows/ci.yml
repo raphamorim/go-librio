@@ -1,0 +1,51 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: examples/pty/go.sum
+
+      - name: Install pkg-config
+        if: runner.os == 'macOS'
+        run: command -v pkg-config || brew install pkgconf
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/librio-go
+          key: librio-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/Cargo.lock', 'native/rust-toolchain.toml') }}
+
+      - name: Build the native library
+        run: |
+          scripts/build-librio.sh
+          echo "PKG_CONFIG_PATH=$PWD/.librio/lib/pkgconfig" >> "$GITHUB_ENV"
+
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+
+      - run: go vet ./...
+
+      - run: go test -race ./...
+
+      - name: Build and run the examples
+        run: |
+          go run ./examples/headless
+          cd examples/pty
+          go vet ./...
+          go run .
