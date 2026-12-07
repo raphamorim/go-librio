@@ -140,3 +140,11 @@ make wasm native
 make test   # both engines
 make bench
 ```
+
+CI builds the native library on Linux and macOS, amd64 and arm64, tests it, and
+uploads it. To update the committed ones from a run that passed:
+
+```sh
+gh run download <run-id> --pattern 'librio_*'
+mv librio_*/librio_*.a . && rmdir librio_*_*/
+```
