@@ -119,6 +119,38 @@ term, err := runtime.NewTerminal()
 On architectures wazero has no compiler for (anything but amd64 and arm64) the
 module is interpreted, which works but is much slower.
 
+### Other emulators
+
+[`bench/`](bench) compares librio-go with other terminal emulators for Go, on the
+same machine and workloads, at 80x24 with about 10,000 lines of scrollback. It first
+checks that they all end up with the same screen.
+
+| | librio cgo | [go-libghostty] cgo | librio wasm | [libghostty-go] wasm | [cvt] pure Go |
+|---|--:|--:|--:|--:|--:|
+| Parse plain ASCII, MB/s | 1421 | **1605** | 362 | 40 | 52 |
+| Parse colored text, MB/s | 251 | **259** | 104 | 36 | 78 |
+| Parse Unicode and emoji, MB/s | 240 | **513** | 73 | crashes | 34 |
+| Parse cursor movement, MB/s | 202 | **220** | 89 | 44 | 56 |
+| Write a line, get the screen's text, µs | 46 | **4** | 68 | 43 | 26 |
+| Create a terminal, µs | **8** | 9 | 203 | 680 | 156 |
+
+Parsing is better higher, the others lower. Medians of 8 runs of
+`make bench-compare`, with cvt v1.0.0, go-libghostty `5bbe1d0` and libghostty-go
+`0684975`.
+
+- librio-go has no call for only the text of the screen. `Screen` copies every
+  changed cell with its style, and the text is made from that, which is why that
+  row is slow.
+- libghostty-go's module is built for size, and its Ghostty is older than
+  go-libghostty's, so the two say little about WebAssembly and cgo in general. It
+  crashes on the Unicode workload, but not if scrollback is off.
+- cvt and librio-go build with `go get` alone. go-libghostty needs libghostty-vt
+  built first, with Zig.
+
+[cvt]: https://github.com/charmbracelet/cvt
+[go-libghostty]: https://github.com/mitchellh/go-libghostty
+[libghostty-go]: https://github.com/gx14ac/libghostty-go
+
 ## Limits
 
 - There is no PTY. Use something like

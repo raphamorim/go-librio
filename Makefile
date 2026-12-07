@@ -3,7 +3,7 @@ PLATFORM := $(shell go env GOOS)_$(shell go env GOARCH)
 # directory out of them.
 REMAP := --remap-path-prefix=$(HOME)=~ --remap-path-prefix=$(CURDIR)=.
 
-.PHONY: all wasm native test bench
+.PHONY: all wasm native test bench bench-compare
 
 all: wasm native test
 
@@ -37,3 +37,18 @@ bench:
 		vt/target/$$engine.test -test.run '^$$' -test.bench . -test.benchmem \
 			-test.benchtime 300ms >> vt/target/$$engine.txt || exit 1; \
 	done; done
+
+# Against other emulators (see bench/). To include go.mitchellh.com/libghostty,
+# build libghostty-vt, point PKG_CONFIG_PATH at it and set TAGS=ghostty_cgo.
+# Compare with benchstat -col /engine vt/target/compare.txt.
+bench-compare:
+	cd bench && go test -tags "librio_cgo $(TAGS)" .
+	cd bench && go test -c -tags "librio_cgo $(TAGS)" -o ../vt/target/compare.test .
+	cd bench && go test -c -tags librio_wasm -o ../vt/target/compare-wasm.test .
+	rm -f vt/target/compare.txt
+	for i in 1 2 3 4 5 6 7 8; do \
+		vt/target/compare.test -test.run '^$$' -test.bench . -test.benchmem \
+			-test.benchtime 300ms >> vt/target/compare.txt || exit 1; \
+		vt/target/compare-wasm.test -test.run '^$$' -test.bench 'Parse/./librio-wasm|[SN]/librio-wasm' -test.benchmem \
+			-test.benchtime 300ms >> vt/target/compare.txt || exit 1; \
+	done
