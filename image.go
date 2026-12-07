@@ -47,7 +47,7 @@ type ImagePlacement struct {
 
 // Images returns the images in view, in the order to draw them, for cells of
 // the given size in pixels. Like [Terminal.Image], it goes with the last
-// [Screen] the terminal returned.
+// [Terminal.Screen] or [Terminal.ScreenText] call.
 func (t *Terminal) Images(cellWidth, cellHeight float32) ([]ImagePlacement, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

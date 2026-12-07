@@ -121,6 +121,7 @@ var exports = [opCount]string{
 	opFrame:                 "rio_frame",
 	opImages:                "rio_images",
 	opImageRGBA:             "rio_image_rgba",
+	opScreenText:            "rio_screen_text",
 }
 
 func (r *Runtime) newEngine() (engine, error) {

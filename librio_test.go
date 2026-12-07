@@ -174,6 +174,42 @@ func TestDirtyRowsAndSnapshots(t *testing.T) {
 	}
 }
 
+func TestScreenText(t *testing.T) {
+	for name, output := range map[string]string{
+		"empty":          "",
+		"styled":         "a \x1b[1;31mred\x1b[0m  \r\n\r\n  indented\t.",
+		"clusters":       "漢e\u0301👨‍👩‍👧!\r\n\x1b]8;;https://x.example\x1b\\li\u0301nk\x1b]8;;\x1b\\",
+		"wrapped wide":   "123456789漢字漢字漢字",
+		"background":     "x\x1b[48;5;9m\x1b[K\x1b[0m\r\ny\x1b[44m\x1b[2;5Hz",
+		"scrolled":       strings.Repeat("line\r\n", 20) + "end",
+		"alternate":      "shell\x1b[?1049hfull",
+		"synchronized":   "\x1b[?2026hhidden",
+		"no-break space": "a\u00a0\u3000",
+	} {
+		term := newTerm(t, WithSize(10, 5))
+		feed(t, term, output)
+		text := must(term.ScreenText())
+		if want := screen(t, term).String(); text != want {
+			t.Errorf("%s: ScreenText = %q, Screen = %q", name, text, want)
+		}
+	}
+}
+
+func TestScreenTextKeepsRowsDirty(t *testing.T) {
+	term := newTerm(t, WithSize(10, 3))
+	screen(t, term)
+	feed(t, term, "\x1b[2;1Hnew")
+	must(term.ScreenText())
+	if s := screen(t, term); s.Dirty(0) || !s.Dirty(1) || s.RowText(1) != "new" {
+		t.Errorf("dirty = %v, %q", s.dirty, s)
+	}
+	check(t, term.Resize(Size{Cols: 6, Rows: 4}))
+	must(term.ScreenText())
+	if s := screen(t, term); s.Rows != 4 || len(s.Row(3)) != 6 || s.RowText(1) != "new" {
+		t.Errorf("after a resize: %q", s)
+	}
+}
+
 func TestResize(t *testing.T) {
 	term := newTerm(t, WithSize(10, 4))
 	feed(t, term, "abcdefghij")
@@ -599,7 +635,10 @@ func FuzzTerminal(f *testing.F) {
 		feed(t, term, string(data[:half]))
 		check(t, term.Resize(size))
 		feed(t, term, string(data[half:]))
-		_ = screen(t, term).String()
+		// A synchronized update could time out between the two.
+		if text, want := must(term.ScreenText()), screen(t, term).String(); text != want && !bytes.Contains(data, []byte("2026")) {
+			t.Errorf("ScreenText = %q, Screen = %q", text, want)
+		}
 		must(term.Serialize())
 		must(term.Text())
 	})

@@ -32,5 +32,6 @@ const (
 	opFrame
 	opImages
 	opImageRGBA
+	opScreenText
 	opCount
 )
