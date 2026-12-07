@@ -4,11 +4,11 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
-description = "librio compiled to a WASI reactor with a flat ABI, for librio-go"
+description = "librio compiled to a WASI reactor with a flat ABI, for go-librio"
 
 [lib]
 name = "librio_go"
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
 # No `pty`: the Go host owns the transport.
@@ -20,5 +20,10 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The native library must catch panics, which would otherwise end the host.
+[profile.native]
+inherits = "release"
+panic = "unwind"
 
 [workspace]

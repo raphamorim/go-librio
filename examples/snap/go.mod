@@ -1,12 +1,12 @@
-module github.com/raphamorim/librio-go/examples/snap
+module github.com/raphamorim/go-librio/examples/snap
 
 go 1.25.0
 
-replace github.com/raphamorim/librio-go => ../..
+replace github.com/raphamorim/go-librio => ../..
 
 require (
 	github.com/creack/pty v1.1.24
-	github.com/raphamorim/librio-go v0.0.0
+	github.com/raphamorim/go-librio v0.0.0
 )
 
 require (

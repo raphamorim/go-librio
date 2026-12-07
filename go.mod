@@ -1,4 +1,4 @@
-module github.com/raphamorim/librio-go
+module github.com/raphamorim/go-librio
 
 go 1.25.0
 
