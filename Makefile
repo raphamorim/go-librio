@@ -14,7 +14,7 @@ CGO_TAGS := $(CGO_TAGS),musl
 NATIVE_FLAGS := -C target-feature=-crt-static
 endif
 
-.PHONY: all wasm native test bench bench-compare
+.PHONY: all wasm native test shim test-shim bench bench-compare
 
 all: wasm native test
 
@@ -37,6 +37,24 @@ test:
 	go vet -tags $(CGO_TAGS) ./...
 	go test $(RACE) -tags $(CGO_TAGS) ./...
 	cd examples/snap && go vet ./...
+
+# The opt-in shim package (see shim/doc.go) and its native library, which is
+# built from source and not committed. Its parity tests run package librio
+# on the wazero engine, since one binary cannot link two Rust libraries.
+SHIM_PC := $(CURDIR)/shim/.build/lib/pkgconfig
+SHIM_CARGO := rustup run $(shell sed -n 's/^channel *= *"\(.*\)"/\1/p' shim/native/rust-toolchain.toml) cargo
+
+shim:
+	shim/build.sh
+
+test-shim: shim
+	cd shim/native && $(SHIM_CARGO) fmt --check && $(SHIM_CARGO) clippy --locked --release -- -D warnings && \
+		$(SHIM_CARGO) test --locked --release
+	PKG_CONFIG_PATH=$(SHIM_PC) go vet -tags librio_shim,librio_wasm ./...
+	PKG_CONFIG_PATH=$(SHIM_PC) go test $(RACE) -tags librio_shim,librio_wasm ./shim/...
+	PKG_CONFIG_PATH=$(SHIM_PC) go run -tags librio_shim ./examples/shim-headless
+	cd examples/shim-pty && PKG_CONFIG_PATH=$(SHIM_PC) go vet -tags librio_shim . && \
+		PKG_CONFIG_PATH=$(SHIM_PC) go run -tags librio_shim .
 
 # Compare with benchstat vt/target/wasm.txt vt/target/cgo.txt. The engines take
 # turns so that other load on the machine affects both.

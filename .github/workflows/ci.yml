@@ -77,3 +77,27 @@ jobs:
           name: librio_${{ matrix.platform }}
           path: librio_${{ matrix.platform }}.a
           if-no-files-found: error
+
+  # The opt-in shim package: builds its native library from source, then runs
+  # its Rust checks, its tests with parity against the wazero engine, and its
+  # examples.
+  shim:
+    name: shim_${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux_amd64, os: ubuntu-22.04 }
+          - { platform: darwin_arm64, os: macos-15 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install pkg-config
+        if: runner.os == 'macOS'
+        run: command -v pkg-config || brew install pkg-config
+      - name: Test the shim
+        run: make test-shim
