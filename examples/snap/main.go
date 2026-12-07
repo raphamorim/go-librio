@@ -1,7 +1,7 @@
 // Snap runs a command in a terminal nobody sees, and prints what the terminal
 // shows when the command ends or the time is up.
 //
-//	go run . -wait 1s -keys ':set number\r' vim main.go
+//	go run . -wait 1s -keys ':set number\r' vim -n main.go
 package main
 
 import (
