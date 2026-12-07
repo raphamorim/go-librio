@@ -174,6 +174,42 @@ func TestDirtyRowsAndSnapshots(t *testing.T) {
 	}
 }
 
+func TestScreenText(t *testing.T) {
+	for name, output := range map[string]string{
+		"empty":          "",
+		"styled":         "a \x1b[1;31mred\x1b[0m  \r\n\r\n  indented\t.",
+		"clusters":       "漢e\u0301👨‍👩‍👧!\r\n\x1b]8;;https://x.example\x1b\\li\u0301nk\x1b]8;;\x1b\\",
+		"wrapped wide":   "123456789漢字漢字漢字",
+		"background":     "x\x1b[48;5;9m\x1b[K\x1b[0m\r\ny\x1b[44m\x1b[2;5Hz",
+		"scrolled":       strings.Repeat("line\r\n", 20) + "end",
+		"alternate":      "shell\x1b[?1049hfull",
+		"synchronized":   "\x1b[?2026hhidden",
+		"no-break space": "a\u00a0\u3000",
+	} {
+		term := newTerm(t, WithSize(10, 5))
+		feed(t, term, output)
+		text := must(term.ScreenText())
+		if want := screen(t, term).String(); text != want {
+			t.Errorf("%s: ScreenText = %q, Screen = %q", name, text, want)
+		}
+	}
+}
+
+func TestScreenTextKeepsRowsDirty(t *testing.T) {
+	term := newTerm(t, WithSize(10, 3))
+	screen(t, term)
+	feed(t, term, "\x1b[2;1Hnew")
+	must(term.ScreenText())
+	if s := screen(t, term); s.Dirty(0) || !s.Dirty(1) || s.RowText(1) != "new" {
+		t.Errorf("dirty = %v, %q", s.dirty, s)
+	}
+	check(t, term.Resize(Size{Cols: 6, Rows: 4}))
+	must(term.ScreenText())
+	if s := screen(t, term); s.Rows != 4 || len(s.Row(3)) != 6 || s.RowText(1) != "new" {
+		t.Errorf("after a resize: %q", s)
+	}
+}
+
 func TestResize(t *testing.T) {
 	term := newTerm(t, WithSize(10, 4))
 	feed(t, term, "abcdefghij")
@@ -524,7 +560,7 @@ func TestImages(t *testing.T) {
 func TestCrashIsContained(t *testing.T) {
 	victim, other := newTerm(t), newTerm(t)
 	// Claiming more input than there is makes the Rust side panic.
-	_, err := victim.act(victim.fn.feed, 1<<30)
+	_, err := victim.act(opFeed, 1<<30)
 	if err == nil || !strings.Contains(err.Error(), "panicked at") {
 		t.Fatalf("error = %v", err)
 	}
@@ -599,7 +635,10 @@ func FuzzTerminal(f *testing.F) {
 		feed(t, term, string(data[:half]))
 		check(t, term.Resize(size))
 		feed(t, term, string(data[half:]))
-		_ = screen(t, term).String()
+		// A synchronized update could time out between the two.
+		if text, want := must(term.ScreenText()), screen(t, term).String(); text != want && !bytes.Contains(data, []byte("2026")) {
+			t.Errorf("ScreenText = %q, Screen = %q", text, want)
+		}
 		must(term.Serialize())
 		must(term.Text())
 	})
@@ -647,13 +686,53 @@ func BenchmarkNewTerminal(b *testing.B) {
 	}
 }
 
+// workloads are kinds of output, about 64 KiB each.
+var workloads = []struct{ name, line string }{
+	{"ASCII", "the quick brown fox jumps over the lazy dog, then does it again\r\n"},
+	{"Color", "\x1b[1;32mok\x1b[0m \x1b[38;5;208mpkg/a\x1b[0m \x1b[38;2;90;90;90m0.12s\x1b[0m \x1b[4mx\x1b[24m\r\n"},
+	{"Unicode", "漢字かな交じり文 résumé naïve 🎉 👨‍👩‍👧 Ελληνικά кириллица\r\n"},
+	{"Cursor", "\x1b[5;10Ha\x1b[12;40Hb\x1b[Kc\x1b[2;2Hd\x1b[3Ae\x1b[7Cf"},
+}
+
 func BenchmarkWrite(b *testing.B) {
-	term := newTerm(b)
-	data := bytes.Repeat([]byte("\x1b[32mgreen\x1b[0m some ordinary text on a line\r\n"), 1500)
-	b.SetBytes(int64(len(data)))
-	for b.Loop() {
-		term.Write(data)
+	for _, w := range workloads {
+		data := bytes.Repeat([]byte(w.line), 64*1024/len(w.line))
+		b.Run(w.name, func(b *testing.B) {
+			term := newTerm(b)
+			b.SetBytes(int64(len(data)))
+			for b.Loop() {
+				term.Write(data)
+			}
+		})
 	}
+}
+
+// Writes this small mostly measure the cost of a call.
+func BenchmarkWriteByte(b *testing.B) {
+	term := newTerm(b)
+	for b.Loop() {
+		term.Write([]byte("x"))
+	}
+}
+
+func BenchmarkKey(b *testing.B) {
+	term := newTerm(b, WithOutput(func([]byte) {}))
+	for b.Loop() {
+		term.Key(KeyEvent{Key: KeyUp})
+	}
+}
+
+// One terminal per goroutine.
+func BenchmarkWriteParallel(b *testing.B) {
+	data := bytes.Repeat([]byte(workloads[1].line), 64*1024/len(workloads[1].line))
+	b.SetBytes(int64(len(data)))
+	b.RunParallel(func(pb *testing.PB) {
+		term := must(NewTerminal())
+		defer term.Close()
+		for pb.Next() {
+			term.Write(data)
+		}
+	})
 }
 
 func BenchmarkScreen(b *testing.B) {

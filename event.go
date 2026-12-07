@@ -121,7 +121,7 @@ func (ProgramStatusEvent) event()   {}
 // collect moves the module's queued events to t.queue. Holding t.mu keeps
 // the queue in the order things happened.
 func (t *Terminal) collect() error {
-	packed, err := t.call(t.fn.events)
+	packed, err := t.call(opEvents)
 	if err != nil {
 		return err
 	}

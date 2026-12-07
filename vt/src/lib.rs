@@ -1,4 +1,5 @@
-//! librio as a WASI reactor for librio-go.
+//! librio as a WASI reactor for librio-go, and as a native static library
+//! with the same functions behind one C entry point (see `native`).
 //!
 //! `librio-wasm` speaks wasm-bindgen, which only JavaScript can host. This
 //! is the same `librio` (no `pty` feature) behind a flat ABI any WebAssembly
@@ -15,10 +16,15 @@
 //! - Integers in results are little-endian u32 words.
 //! - Events are queued while librio holds the terminal lock and collected
 //!   with `rio_events`.
-//! - A panic traps. The host must then discard the instance.
+//! - A panic traps, or natively unwinds to `rio_call`, hence "C-unwind". The
+//!   host must then discard the terminal.
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
 
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use librio::{
     Action, AnsiColor, BlockedKind, ClipboardType, ColorRgb, CursorShape, Engine, ImageLayer,
@@ -27,6 +33,7 @@ use librio::{
 };
 
 /// Scratch capacity kept between calls; one-off larger inputs are released.
+#[cfg(target_arch = "wasm32")]
 const SCRATCH_KEEP: usize = 64 * 1024;
 /// Palette slots in a frame: 256 indexed colors, then the named ones.
 const COLORS: usize = 269;
@@ -75,21 +82,21 @@ impl Writer {
 
 #[derive(Default)]
 struct Delegate {
-    events: RefCell<Writer>,
+    events: Mutex<Writer>,
     /// Coalesces wakeups: one per collection is all a host can use.
-    woken: RefCell<bool>,
+    woken: AtomicBool,
     program_status: bool,
 }
 
 impl SurfaceDelegate for Delegate {
     fn wakeup(&self, _: SurfaceId) {
-        if !self.woken.replace(true) {
-            self.events.borrow_mut().word(EVENT_WAKEUP);
+        if !self.woken.swap(true, Ordering::Relaxed) {
+            self.events.lock().unwrap().word(EVENT_WAKEUP);
         }
     }
 
     fn action(&self, _: SurfaceId, action: Action) {
-        let mut out = self.events.borrow_mut();
+        let mut out = self.events.lock().unwrap();
         match action {
             Action::SetTitle { title, subtitle } => {
                 out.word(EVENT_TITLE);
@@ -151,7 +158,7 @@ impl SurfaceDelegate for Delegate {
     }
 
     fn clipboard_write(&self, _: SurfaceId, kind: ClipboardType, text: String) {
-        let mut out = self.events.borrow_mut();
+        let mut out = self.events.lock().unwrap();
         out.word(EVENT_CLIPBOARD);
         out.word(match kind {
             ClipboardType::Clipboard => 0,
@@ -165,7 +172,7 @@ impl SurfaceDelegate for Delegate {
     }
 
     fn output(&self, _: SurfaceId, bytes: &[u8]) {
-        let mut out = self.events.borrow_mut();
+        let mut out = self.events.lock().unwrap();
         out.word(EVENT_OUTPUT);
         out.bytes(bytes);
     }
@@ -182,7 +189,8 @@ struct Terminal {
 }
 
 thread_local! {
-    static TERMINAL: RefCell<Option<Terminal>> = const { RefCell::new(None) };
+    static TERMINAL: RefCell<Option<Box<Terminal>>> = const { RefCell::new(None) };
+    #[cfg(target_arch = "wasm32")]
     static INPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
@@ -191,6 +199,10 @@ fn with<R>(f: impl FnOnce(&mut Terminal) -> R) -> R {
     TERMINAL.with_borrow_mut(|term| f(term.as_mut().expect("rio_new was not called")))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+use native::with_input;
+
+#[cfg(target_arch = "wasm32")]
 fn with_input<R>(len: u32, f: impl FnOnce(&[u8]) -> R) -> R {
     INPUT.with_borrow_mut(|input| {
         let result = f(&input[..len as usize]);
@@ -210,7 +222,11 @@ fn ret(bytes: Vec<u8>) -> u64 {
     RESULT.with_borrow_mut(|result| {
         *result = bytes;
         // An empty Vec's dangling pointer is nonzero, as the ABI wants.
-        ((result.as_ptr() as u64) << 32) | result.len() as u64
+        #[cfg(target_arch = "wasm32")]
+        return ((result.as_ptr() as u64) << 32) | result.len() as u64;
+        // Too small for a native pointer: `rio_call` passes it separately.
+        #[cfg(not(target_arch = "wasm32"))]
+        1
     })
 }
 
@@ -245,8 +261,9 @@ fn pack_rgb(rgb: ColorRgb) -> u32 {
 }
 
 /// An input buffer of at least `len` bytes for the next call.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
-pub extern "C" fn rio_buffer(len: u32) -> *mut u8 {
+pub extern "C-unwind" fn rio_buffer(len: u32) -> *mut u8 {
     INPUT.with_borrow_mut(|input| {
         if input.len() < len as usize {
             input.resize(len as usize, 0);
@@ -257,7 +274,7 @@ pub extern "C" fn rio_buffer(len: u32) -> *mut u8 {
 
 /// Create this instance's terminal. Returns 0, or an error message.
 #[no_mangle]
-pub extern "C" fn rio_new(
+pub extern "C-unwind" fn rio_new(
     cols: u32,
     rows: u32,
     pixel_width: u32,
@@ -265,7 +282,6 @@ pub extern "C" fn rio_new(
     scrollback: u32,
     program_status: u32,
 ) -> u64 {
-    #[allow(clippy::arc_with_non_send_sync)]
     let delegate = Arc::new(Delegate {
         program_status: program_status != 0,
         ..Delegate::default()
@@ -289,23 +305,23 @@ pub extern "C" fn rio_new(
     // Pull once now: an update is skipped during a synchronized update, so
     // a first frame taken inside one would otherwise have no rows.
     state.update();
-    TERMINAL.set(Some(Terminal {
+    TERMINAL.set(Some(Box::new(Terminal {
         surface,
         state,
         delegate,
         cols,
         rows,
         frame_size: (0, 0),
-    }));
+    })));
     0
 }
 
 /// Events since the last call, 0 when there are none.
 #[no_mangle]
-pub extern "C" fn rio_events() -> u64 {
+pub extern "C-unwind" fn rio_events() -> u64 {
     with(|term| {
-        term.delegate.woken.replace(false);
-        let events = term.delegate.events.take().0;
+        term.delegate.woken.store(false, Ordering::Relaxed);
+        let events = std::mem::take(&mut *term.delegate.events.lock().unwrap()).0;
         if events.is_empty() {
             return 0;
         }
@@ -316,27 +332,27 @@ pub extern "C" fn rio_events() -> u64 {
 // Input
 
 #[no_mangle]
-pub extern "C" fn rio_feed(len: u32) {
+pub extern "C-unwind" fn rio_feed(len: u32) {
     with_input(len, |bytes| with(|term| term.surface.inject_output(bytes)))
 }
 
 #[no_mangle]
-pub extern "C" fn rio_text(len: u32) {
+pub extern "C-unwind" fn rio_text(len: u32) {
     with_input(len, |bytes| with(|term| term.surface.write(bytes.to_vec())))
 }
 
 #[no_mangle]
-pub extern "C" fn rio_paste(len: u32) {
+pub extern "C-unwind" fn rio_paste(len: u32) {
     with_text(len, |text| with(|term| term.surface.paste(text)))
 }
 
 #[no_mangle]
-pub extern "C" fn rio_paste_is_safe(len: u32) -> u32 {
+pub extern "C-unwind" fn rio_paste_is_safe(len: u32) -> u32 {
     with_text(len, |text| with(|term| term.surface.paste_is_safe(text))).into()
 }
 
 #[no_mangle]
-pub extern "C" fn rio_key(
+pub extern "C-unwind" fn rio_key(
     action: u32,
     tag: u32,
     codepoint: u32,
@@ -400,7 +416,7 @@ pub extern "C" fn rio_key(
 }
 
 #[no_mangle]
-pub extern "C" fn rio_mouse_button(
+pub extern "C-unwind" fn rio_mouse_button(
     row: u32,
     col: u32,
     button: u32,
@@ -420,7 +436,7 @@ pub extern "C" fn rio_mouse_button(
 }
 
 #[no_mangle]
-pub extern "C" fn rio_mouse_motion(row: u32, col: u32, button: u32, modifiers: u32) -> u32 {
+pub extern "C-unwind" fn rio_mouse_motion(row: u32, col: u32, button: u32, modifiers: u32) -> u32 {
     with(|term| {
         term.surface
             .mouse_motion(col as u16, row as u16, button as u8, mods(modifiers))
@@ -429,7 +445,7 @@ pub extern "C" fn rio_mouse_motion(row: u32, col: u32, button: u32, modifiers: u
 }
 
 #[no_mangle]
-pub extern "C" fn rio_scroll_wheel(lines: i32, row: u32, col: u32, modifiers: u32) -> u32 {
+pub extern "C-unwind" fn rio_scroll_wheel(lines: i32, row: u32, col: u32, modifiers: u32) -> u32 {
     with(|term| {
         term.surface
             .scroll_wheel(lines, col as u16, row as u16, mods(modifiers))
@@ -438,27 +454,27 @@ pub extern "C" fn rio_scroll_wheel(lines: i32, row: u32, col: u32, modifiers: u3
 }
 
 #[no_mangle]
-pub extern "C" fn rio_scroll(lines: i32) {
+pub extern "C-unwind" fn rio_scroll(lines: i32) {
     with(|term| term.surface.scroll(lines))
 }
 
 #[no_mangle]
-pub extern "C" fn rio_set_focus(focused: u32) {
+pub extern "C-unwind" fn rio_set_focus(focused: u32) {
     with(|term| term.surface.set_focus(focused != 0))
 }
 
 #[no_mangle]
-pub extern "C" fn rio_set_alt_is_meta(enabled: u32) {
+pub extern "C-unwind" fn rio_set_alt_is_meta(enabled: u32) {
     with(|term| term.surface.set_alt_is_meta(enabled != 0))
 }
 
 #[no_mangle]
-pub extern "C" fn rio_set_grapheme_clustering(enabled: u32) {
+pub extern "C-unwind" fn rio_set_grapheme_clustering(enabled: u32) {
     with(|term| term.surface.set_grapheme_clustering(enabled != 0))
 }
 
 #[no_mangle]
-pub extern "C" fn rio_resize(cols: u32, rows: u32, pixel_width: u32, pixel_height: u32) {
+pub extern "C-unwind" fn rio_resize(cols: u32, rows: u32, pixel_width: u32, pixel_height: u32) {
     with(|term| {
         (term.cols, term.rows) = (cols as u16, rows as u16);
         term.surface.resize(
@@ -471,7 +487,7 @@ pub extern "C" fn rio_resize(cols: u32, rows: u32, pixel_width: u32, pixel_heigh
 }
 
 #[no_mangle]
-pub extern "C" fn rio_mode_bits() -> u32 {
+pub extern "C-unwind" fn rio_mode_bits() -> u32 {
     with(|term| term.surface.mode_bits())
 }
 
@@ -492,7 +508,7 @@ impl Terminal {
 }
 
 #[no_mangle]
-pub extern "C" fn rio_selection_begin(row: i32, col: i32, kind: u32, right: u32) {
+pub extern "C-unwind" fn rio_selection_begin(row: i32, col: i32, kind: u32, right: u32) {
     let kind = match kind {
         1 => SelectionKind::Word,
         2 => SelectionKind::Line,
@@ -506,7 +522,7 @@ pub extern "C" fn rio_selection_begin(row: i32, col: i32, kind: u32, right: u32)
 }
 
 #[no_mangle]
-pub extern "C" fn rio_selection_update(row: i32, col: i32, right: u32) {
+pub extern "C-unwind" fn rio_selection_update(row: i32, col: i32, right: u32) {
     with(|term| {
         let (row, col) = term.clamp(row, col);
         term.surface.selection_update(row, col, side(right));
@@ -514,36 +530,36 @@ pub extern "C" fn rio_selection_update(row: i32, col: i32, right: u32) {
 }
 
 #[no_mangle]
-pub extern "C" fn rio_selection_clear() {
+pub extern "C-unwind" fn rio_selection_clear() {
     with(|term| term.surface.selection_clear())
 }
 
 #[no_mangle]
-pub extern "C" fn rio_selection_text() -> u64 {
+pub extern "C-unwind" fn rio_selection_text() -> u64 {
     ret_text(with(|term| term.surface.selection_text()))
 }
 
 // Buffer
 
 #[no_mangle]
-pub extern "C" fn rio_dump() -> u64 {
+pub extern "C-unwind" fn rio_dump() -> u64 {
     ret(with(|term| term.surface.dump()).into_bytes())
 }
 
 #[no_mangle]
-pub extern "C" fn rio_serialize() -> u64 {
+pub extern "C-unwind" fn rio_serialize() -> u64 {
     ret(with(|term| term.surface.serialize()).into_bytes())
 }
 
 #[no_mangle]
-pub extern "C" fn rio_working_dir() -> u64 {
+pub extern "C-unwind" fn rio_working_dir() -> u64 {
     ret_text(with(|term| term.surface.working_dir()))
 }
 
 /// Matches as `[start_row, start_col, end_row, end_col]` words, rows counted
 /// from the top of the scrollback; 0 for an invalid pattern.
 #[no_mangle]
-pub extern "C" fn rio_search(len: u32, max: u32) -> u64 {
+pub extern "C-unwind" fn rio_search(len: u32, max: u32) -> u64 {
     let matches = with_text(len, |pattern| {
         with(|term| term.surface.search(pattern, max as usize))
     });
@@ -560,7 +576,7 @@ pub extern "C" fn rio_search(len: u32, max: u32) -> u64 {
 
 /// The plain-text URL under a cell: `[start_col, end_col]`, then the URL.
 #[no_mangle]
-pub extern "C" fn rio_url_at(row: u32, col: u32) -> u64 {
+pub extern "C-unwind" fn rio_url_at(row: u32, col: u32) -> u64 {
     let url = with(|term| {
         term.contains(row, col)
             .then(|| term.surface.url_at(row as u16, col as u16))
@@ -582,7 +598,7 @@ pub extern "C" fn rio_url_at(row: u32, col: u32) -> u64 {
 /// one: a header, the palette overrides, then each changed row as its index,
 /// its cells (5 words each) and its extras (cluster text and hyperlinks).
 #[no_mangle]
-pub extern "C" fn rio_frame() -> u64 {
+pub extern "C-unwind" fn rio_frame() -> u64 {
     with(|term| {
         term.state.update();
         let state = &term.state;
@@ -642,6 +658,42 @@ pub extern "C" fn rio_frame() -> u64 {
     })
 }
 
+/// The text of the view: no trailing blanks or blank rows. It pulls a snapshot
+/// like `rio_frame`, but leaves the rows marked as changed for that.
+#[no_mangle]
+pub extern "C-unwind" fn rio_screen_text() -> u64 {
+    with(|term| {
+        term.state.update();
+        let state = &term.state;
+        let mut out = String::with_capacity(state.lines() * (state.columns() + 1));
+        for line in 0..state.lines() {
+            if line > 0 {
+                out.push('\n');
+            }
+            let start = out.len();
+            for col in 0..state.columns() {
+                let square = state.square(line, col).expect("cell inside the frame");
+                // 0 narrow, 1 wide, then the spacers (librio keeps the enum private).
+                if square.wide() as u8 >= 2 {
+                    continue;
+                }
+                match square.c() {
+                    _ if square.is_bg_only() => out.push(' '),
+                    '\0' => out.push(' '),
+                    c => out.push(c),
+                }
+                if let Some(cluster) = state.cluster_of(square) {
+                    out.extend(cluster);
+                }
+            }
+            let text = out[start..].trim_end_matches(' ').len();
+            out.truncate(start + text);
+        }
+        out.truncate(out.trim_end_matches('\n').len());
+        ret(out.into_bytes())
+    })
+}
+
 fn write_row(state: &RenderState, line: usize, cols: usize, out: &mut Writer) {
     out.word(line as u32);
     let mut extras = Writer::default();
@@ -679,7 +731,7 @@ fn write_row(state: &RenderState, line: usize, cols: usize, out: &mut Writer) {
 /// Placements in view, in draw order: protocol, layer, id, stamp, z, then
 /// x, y, width, height and the source rectangle as f32 bits.
 #[no_mangle]
-pub extern "C" fn rio_images(cell_width: f32, cell_height: f32) -> u64 {
+pub extern "C-unwind" fn rio_images(cell_width: f32, cell_height: f32) -> u64 {
     with(|term| {
         let mut out = Writer::default();
         for index in 0..term.state.image_count() {
@@ -712,7 +764,7 @@ pub extern "C" fn rio_images(cell_width: f32, cell_height: f32) -> u64 {
 
 /// An image as `[width, height]` words, then RGBA8 pixels; 0 when unknown.
 #[no_mangle]
-pub extern "C" fn rio_image_rgba(protocol: u32, id: u64) -> u64 {
+pub extern "C-unwind" fn rio_image_rgba(protocol: u32, id: u64) -> u64 {
     let protocol = match protocol {
         0 => ImageProtocol::Kitty,
         1 => ImageProtocol::Inline,
