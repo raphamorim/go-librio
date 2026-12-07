@@ -5,8 +5,10 @@ package librio
 /*
 #cgo darwin,arm64 LDFLAGS: ${SRCDIR}/librio_darwin_arm64.a -lc++
 #cgo darwin,amd64 LDFLAGS: ${SRCDIR}/librio_darwin_amd64.a -lc++
-#cgo linux,arm64 LDFLAGS: ${SRCDIR}/librio_linux_arm64.a -lstdc++ -lm -ldl -lpthread
-#cgo linux,amd64 LDFLAGS: ${SRCDIR}/librio_linux_amd64.a -lstdc++ -lm -ldl -lpthread
+#cgo linux,arm64,!musl LDFLAGS: ${SRCDIR}/librio_linux_arm64.a -lstdc++ -lm -ldl -lpthread
+#cgo linux,arm64,musl LDFLAGS: ${SRCDIR}/librio_linux_arm64_musl.a -lstdc++
+#cgo linux,amd64,!musl LDFLAGS: ${SRCDIR}/librio_linux_amd64.a -lstdc++ -lm -ldl -lpthread
+#cgo linux,amd64,musl LDFLAGS: ${SRCDIR}/librio_linux_amd64_musl.a -lstdc++
 #cgo noescape rio_call
 #cgo nocallback rio_call
 #include "librio_go.h"

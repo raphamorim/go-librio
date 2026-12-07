@@ -1,4 +1,4 @@
-//! librio as a WASI reactor for librio-go, and as a native static library
+//! librio as a WASI reactor for go-librio, and as a native static library
 //! with the same functions behind one C entry point (see `native`).
 //!
 //! `librio-wasm` speaks wasm-bindgen, which only JavaScript can host. This

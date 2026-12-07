@@ -1,10 +1,10 @@
-module github.com/raphamorim/librio-go/bench
+module github.com/raphamorim/go-librio/bench
 
 go 1.26.0
 
 require (
 	charm.land/cvt v1.0.0
-	github.com/raphamorim/librio-go v0.0.0
+	github.com/raphamorim/go-librio v0.0.0
 	github.com/shintaoku/libghostty-go v0.0.0
 	go.mitchellh.com/libghostty v0.0.0-20261123035439-5bbe1d0d0990
 )
@@ -29,6 +29,6 @@ require (
 	golang.org/x/sys v0.47.0 // indirect
 )
 
-replace github.com/raphamorim/librio-go => ..
+replace github.com/raphamorim/go-librio => ..
 
 replace github.com/shintaoku/libghostty-go => github.com/gx14ac/libghostty-go v0.1.0

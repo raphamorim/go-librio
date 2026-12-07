@@ -1,5 +1,5 @@
-// Package bench compares librio-go with other terminal emulators for Go. It is
-// a module of its own so that they are not dependencies of librio-go.
+// Package bench compares go-librio with other terminal emulators for Go. It is
+// a module of its own so that they are not dependencies of go-librio.
 //
 // Run it with make bench-compare.
 package bench
@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"charm.land/cvt"
-	librio "github.com/raphamorim/librio-go"
+	librio "github.com/raphamorim/go-librio"
 	libghostty "github.com/shintaoku/libghostty-go"
 )
 
@@ -112,7 +112,7 @@ func (t ghosttyWasmTerm) screen() string {
 
 func (t ghosttyWasmTerm) close() { t.term.Close(context.Background()) }
 
-// The same workloads as librio-go's own benchmarks, about 64 KiB each.
+// The same workloads as go-librio's own benchmarks, about 64 KiB each.
 var workloads = []struct{ name, line string }{
 	{"ASCII", "the quick brown fox jumps over the lazy dog, then does it again\r\n"},
 	{"Color", "\x1b[1;32mok\x1b[0m \x1b[38;5;208mpkg/a\x1b[0m \x1b[38;2;90;90;90m0.12s\x1b[0m \x1b[4mx\x1b[24m\r\n"},
