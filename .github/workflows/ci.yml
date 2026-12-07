@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Tests what is committed, then builds the platform's native library from
+  # source and tests that. The result is uploaded; to release it, commit it
+  # (see the README).
+  engines:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Ubuntu there is, since a library built against a newer
+          # glibc or libstdc++ may not link on an older system.
+          - { platform: linux_amd64, os: ubuntu-22.04 }
+          - { platform: linux_arm64, os: ubuntu-22.04-arm }
+          - { platform: darwin_amd64, os: macos-15-intel }
+          - { platform: darwin_arm64, os: macos-15 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Test the committed default engine
+        run: go test ./...
+      - name: Build the native library
+        run: make native
+      - name: Test both engines
+        run: make test
+      - uses: actions/upload-artifact@v7
+        with:
+          name: librio_${{ matrix.platform }}
+          path: librio_${{ matrix.platform }}.a
+          if-no-files-found: error
