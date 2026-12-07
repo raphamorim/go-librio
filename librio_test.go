@@ -644,24 +644,30 @@ func FuzzTerminal(f *testing.F) {
 	})
 }
 
+// A progress line that redraws itself ends up as what a user would see.
 func Example() {
-	term, err := NewTerminal(WithSize(80, 24))
+	term, err := NewTerminal(WithSize(40, 5))
 	if err != nil {
 		panic(err)
 	}
 	defer term.Close()
 
-	fmt.Fprint(term, "Hello, \x1b[1;32mworld\x1b[0m!\r\n")
+	for _, percent := range []int{10, 55, 100} {
+		fmt.Fprintf(term, "\r\x1b[Kbuilding %d%%", percent)
+	}
+	fmt.Fprint(term, "\r\n\x1b[3;38;5;208mrio\x1b[0m is ready")
 
 	screen, err := term.Screen()
 	if err != nil {
 		panic(err)
 	}
 	fmt.Println(screen)
-	fmt.Println(screen.Cell(0, 7).Attrs&Bold != 0)
+	cell := screen.Cell(1, 0)
+	fmt.Println(cell.Text(), cell.Attrs&Italic != 0, screen.RGB(cell.FG))
 	// Output:
-	// Hello, world!
-	// true
+	// building 100%
+	// rio is ready
+	// r true {255 135 0}
 }
 
 func BenchmarkCompile(b *testing.B) {

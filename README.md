@@ -180,3 +180,11 @@ uploads it. To update the committed ones from a run that passed:
 gh run download <run-id> --pattern 'librio_*'
 mv librio_*/librio_*.a . && rmdir librio_*_*/
 ```
+
+## Credits
+
+- [libghostty-go](https://github.com/gx14ac/libghostty-go), for the approach of the
+  WebAssembly engine: a terminal core embedded in a Go package and run by wazero, with
+  an instance for each terminal.
+- [go-libghostty](https://github.com/mitchellh/go-libghostty), whose API influenced
+  this one.
